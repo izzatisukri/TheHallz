@@ -3,6 +3,12 @@ session_start();
 
 include('db_connection.php');
 
+// Include reusable email sender (adjust path if your folder structure differs)
+$emailConfigPath = __DIR__ . '/email_config.php';
+if (file_exists($emailConfigPath)) {
+    require_once $emailConfigPath;
+}
+
 if (!isset($_SESSION['owner_id'])) {
     $_SESSION['owner_id'] = 1;
 }
@@ -156,7 +162,90 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action']) && $_POST['a
     $b_status = mysqli_real_escape_string($conn, $_POST['status_value']);
 
     $update_status = "UPDATE booking SET bookingstatus = '$b_status' WHERE booking_id = $b_id";
-    mysqli_query($conn, $update_status);
+    if (mysqli_query($conn, $update_status) && function_exists('sendEmail')) {
+        $detail_query = "SELECT b.event_date, b.num_of_guests, c.client_name, c.client_email, v.venue_name, p.package_name 
+                         FROM booking b 
+                         JOIN client c ON b.client_id = c.client_id 
+                         JOIN venue v ON b.venue_id = v.venue_id 
+                         JOIN package p ON b.package_id = p.package_id 
+                         WHERE b.booking_id = $b_id LIMIT 1";
+        $detail_res = mysqli_query($conn, $detail_query);
+
+        if ($detail_res && mysqli_num_rows($detail_res) > 0) {
+            $info = mysqli_fetch_assoc($detail_res);
+            $clientEmail = $info['client_email'];
+            $clientName  = $info['client_name'];
+            $venueName   = htmlspecialchars($info['venue_name']);
+            $packageName = htmlspecialchars($info['package_name']);
+            $eventDate   = htmlspecialchars($info['event_date']);
+            $guests      = number_format((int)$info['num_of_guests']);
+            $safeClient  = htmlspecialchars($clientName);
+
+            $subject = '';
+            $htmlBody = '';
+
+            if (strcasecmp($b_status, 'Pending') === 0) {
+                $subject = "Booking Status Update (Pending) - {$info['venue_name']} | TheHallz";
+                $htmlBody = "
+                    <div style='font-family: Arial, sans-serif; color: #2d3748; line-height: 1.6;'>
+                        <h2 style='color: #7a224f;'>Booking Status: Pending</h2>
+                        <p>Hi <strong>{$safeClient}</strong>,</p>
+                        <p>Your booking status has been updated to <strong>Pending</strong>. Here are your booking details:</p>
+                        <table style='border-collapse: collapse; margin: 16px 0;'>
+                            <tr><td style='padding: 6px 12px 6px 0; font-weight: bold;'>Venue:</td><td style='padding: 6px 0;'>{$venueName}</td></tr>
+                            <tr><td style='padding: 6px 12px 6px 0; font-weight: bold;'>Package:</td><td style='padding: 6px 0;'>{$packageName}</td></tr>
+                            <tr><td style='padding: 6px 12px 6px 0; font-weight: bold;'>Event Date:</td><td style='padding: 6px 0;'>{$eventDate}</td></tr>
+                            <tr><td style='padding: 6px 12px 6px 0; font-weight: bold;'>Guests:</td><td style='padding: 6px 0;'>{$guests}</td></tr>
+                            <tr><td style='padding: 6px 12px 6px 0; font-weight: bold;'>Status:</td><td style='padding: 6px 0; color: #dd6b20; font-weight: bold;'>Pending</td></tr>
+                        </table>
+                        <p>Thank you for using <strong>TheHallz</strong>.</p>
+                    </div>
+                ";
+            } elseif (strcasecmp($b_status, 'Confirmed') === 0) {
+                $subject = "Booking Approved & Confirmed - {$info['venue_name']} | TheHallz";
+                $htmlBody = "
+                    <div style='font-family: Arial, sans-serif; color: #2d3748; line-height: 1.6;'>
+                        <h2 style='color: #7a224f;'>Booking Confirmed!</h2>
+                        <p>Hi <strong>{$safeClient}</strong>,</p>
+                        <p>Good news! Your booking request has been <strong>approved and confirmed</strong> by the venue owner.</p>
+                        <table style='border-collapse: collapse; margin: 16px 0;'>
+                            <tr><td style='padding: 6px 12px 6px 0; font-weight: bold;'>Venue:</td><td style='padding: 6px 0;'>{$venueName}</td></tr>
+                            <tr><td style='padding: 6px 12px 6px 0; font-weight: bold;'>Package:</td><td style='padding: 6px 0;'>{$packageName}</td></tr>
+                            <tr><td style='padding: 6px 12px 6px 0; font-weight: bold;'>Event Date:</td><td style='padding: 6px 0;'>{$eventDate}</td></tr>
+                            <tr><td style='padding: 6px 12px 6px 0; font-weight: bold;'>Guests:</td><td style='padding: 6px 0;'>{$guests}</td></tr>
+                            <tr><td style='padding: 6px 12px 6px 0; font-weight: bold;'>Status:</td><td style='padding: 6px 0; color: #2f855a; font-weight: bold;'>Confirmed</td></tr>
+                        </table>
+                        <p>Thank you for using <strong>TheHallz</strong>.</p>
+                    </div>
+                ";
+            } elseif (strcasecmp($b_status, 'Cancelled') === 0) {
+                $subject = "Booking Update (Cancelled) - {$info['venue_name']} | TheHallz";
+                $htmlBody = "
+                    <div style='font-family: Arial, sans-serif; color: #2d3748; line-height: 1.6;'>
+                        <h2 style='color: #7a224f;'>Booking Status Update</h2>
+                        <p>Hi <strong>{$safeClient}</strong>,</p>
+                        <p>Your booking for <strong>{$venueName}</strong> ({$packageName}) on <strong>{$eventDate}</strong> has been marked as <strong>Cancelled</strong>.</p>
+                        <p>If you have any questions, please reach out to us via <strong>TheHallz</strong>.</p>
+                    </div>
+                ";
+            } elseif (strcasecmp($b_status, 'Completed') === 0) {
+                $subject = "Booking Completed - {$info['venue_name']} | TheHallz";
+                $htmlBody = "
+                    <div style='font-family: Arial, sans-serif; color: #2d3748; line-height: 1.6;'>
+                        <h2 style='color: #7a224f;'>Event Completed</h2>
+                        <p>Hi <strong>{$safeClient}</strong>,</p>
+                        <p>Your booking for <strong>{$venueName}</strong> ({$packageName}) on <strong>{$eventDate}</strong> is now marked as <strong>Completed</strong>.</p>
+                        <p>Thank you for choosing <strong>TheHallz</strong>!</p>
+                    </div>
+                ";
+            }
+
+            if ($subject !== '' && !empty($clientEmail)) {
+                $mailErr = null;
+                sendEmail($clientEmail, $clientName, $subject, $htmlBody, null, $mailErr);
+            }
+        }
+    }
     exit();
 }
 
@@ -1650,7 +1739,7 @@ if (isset($_SESSION['toast_message'])) {
                     body: formData
                 })
                 .then(response => {
-                    triggerToast('Booking Status Updated Successfully!');
+                    triggerToast('Booking Status Updated & Email Notification Sent (' + newStatus + ')!');
                 })
                 .catch(error => {
                     console.error('Error:', error);

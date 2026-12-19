@@ -283,7 +283,7 @@ $payment_success_rate = $total_transactions > 0 ? ($successful_payments / $total
     }
 
     .header::after {
-        content: '減鴻';
+        content: '🌸🍃';
         position: absolute;
         right: 20px;
         top: 50%;
@@ -304,7 +304,7 @@ $payment_success_rate = $total_transactions > 0 ? ($successful_payments / $total
     }
 
     .logo-area::before {
-        content: '減';
+        content: '🌸';
         width: 38px;
         height: 38px;
         background: var(--accent-pink);

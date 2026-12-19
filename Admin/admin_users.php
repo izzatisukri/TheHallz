@@ -14,6 +14,7 @@ $admin_id_col = "";
 $admin_name_col = "";
 $admin_phone_col = "";
 $admin_email_col = "";
+$admin_status_col = "";
 
 $check_admin_tbl = mysqli_query($conn, "SHOW TABLES LIKE 'admin'");
 if ($check_admin_tbl && mysqli_num_rows($check_admin_tbl) > 0) {
@@ -30,8 +31,24 @@ if ($check_admin_tbl && mysqli_num_rows($check_admin_tbl) > 0) {
             if (stripos($field, 'email') !== false && $admin_email_col === "") {
                 $admin_email_col = $field;
             }
+            if (stripos($field, 'status') !== false && $admin_status_col === "") {
+                $admin_status_col = $field;
+            }
         }
     }
+}
+
+// Bina WHERE & ORDER/LIMIT yang konsisten untuk baris admin yang sedang login
+$admin_where_clause = "";
+$admin_order_limit = " LIMIT 1";
+if ($admin_id_col !== "" && isset($_SESSION['admin_id']) && $_SESSION['admin_id'] !== '') {
+    $esc_id = mysqli_real_escape_string($conn, $_SESSION['admin_id']);
+    $admin_where_clause = " WHERE `$admin_id_col` = '$esc_id'";
+} elseif ($admin_email_col !== "" && isset($_SESSION['admin_profile_email']) && $_SESSION['admin_profile_email'] !== '') {
+    $esc_sess_email = mysqli_real_escape_string($conn, $_SESSION['admin_profile_email']);
+    $admin_where_clause = " WHERE `$admin_email_col` = '$esc_sess_email'";
+} elseif ($admin_id_col !== "") {
+    $admin_order_limit = " ORDER BY `$admin_id_col` ASC LIMIT 1";
 }
 
 // PROSES EDIT PROFILE ADMIN
@@ -52,15 +69,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action_type']) && $_P
             if ($admin_phone_col !== "") {
                 $set_parts[] = "`$admin_phone_col` = '$esc_phone'";
             }
-            $where_clause = "";
-            if ($admin_id_col !== "" && isset($_SESSION['admin_id'])) {
-                $esc_id = mysqli_real_escape_string($conn, $_SESSION['admin_id']);
-                $where_clause = " WHERE `$admin_id_col` = '$esc_id'";
-            }
-            mysqli_query($conn, "UPDATE `$admin_table` SET " . implode(", ", $set_parts) . $where_clause);
-        }
 
-        $_SESSION['toast_message'] = "Profile updated successfully!";
+            $update_where = "";
+            if ($admin_id_col !== "" && isset($_SESSION['admin_id']) && $_SESSION['admin_id'] !== '') {
+                $esc_id = mysqli_real_escape_string($conn, $_SESSION['admin_id']);
+                $update_where = " WHERE `$admin_id_col` = '$esc_id'";
+            } elseif ($admin_email_col !== "" && isset($_SESSION['admin_profile_email']) && $_SESSION['admin_profile_email'] !== '') {
+                $esc_sess_email = mysqli_real_escape_string($conn, $_SESSION['admin_profile_email']);
+                $update_where = " WHERE `$admin_email_col` = '$esc_sess_email'";
+            } elseif ($admin_id_col !== "") {
+                $first_adm = mysqli_query($conn, "SELECT `$admin_id_col` FROM `$admin_table` ORDER BY `$admin_id_col` ASC LIMIT 1");
+                if ($first_adm && $first_row = mysqli_fetch_assoc($first_adm)) {
+                    $esc_first_id = mysqli_real_escape_string($conn, $first_row[$admin_id_col]);
+                    $update_where = " WHERE `$admin_id_col` = '$esc_first_id'";
+                }
+            }
+
+            $sql_update_admin = "UPDATE `$admin_table` SET " . implode(", ", $set_parts) . $update_where;
+            if (mysqli_query($conn, $sql_update_admin)) {
+                $_SESSION['toast_message'] = "Profile updated successfully!";
+            } else {
+                $_SESSION['toast_message'] = "Failed to update profile: " . mysqli_error($conn);
+            }
+        } else {
+            $_SESSION['toast_message'] = "Profile updated successfully!";
+        }
     }
 
     header("Location: " . $_SERVER['PHP_SELF']);
@@ -75,22 +108,20 @@ if ($admin_table !== "" && $admin_name_col !== "") {
     $select_cols = "`$admin_name_col`"
         . ($admin_phone_col !== "" ? ", `$admin_phone_col`" : "")
         . ($admin_email_col !== "" ? ", `$admin_email_col`" : "");
-    $where_clause = "";
-    if ($admin_id_col !== "" && isset($_SESSION['admin_id'])) {
-        $esc_id = mysqli_real_escape_string($conn, $_SESSION['admin_id']);
-        $where_clause = " WHERE `$admin_id_col` = '$esc_id'";
-    }
-    $adm_q = mysqli_query($conn, "SELECT $select_cols FROM `$admin_table` $where_clause LIMIT 1");
+    $adm_q = mysqli_query($conn, "SELECT $select_cols FROM `$admin_table` $admin_where_clause $admin_order_limit");
     if ($adm_q && mysqli_num_rows($adm_q) > 0) {
         $adm_row = mysqli_fetch_assoc($adm_q);
-        if (!isset($_SESSION['admin_profile_name']) && !empty($adm_row[$admin_name_col])) {
+        if (!empty($adm_row[$admin_name_col])) {
             $admin_name = $adm_row[$admin_name_col];
+            $_SESSION['admin_profile_name'] = $admin_name;
         }
-        if (!isset($_SESSION['admin_profile_phone']) && $admin_phone_col !== "" && isset($adm_row[$admin_phone_col])) {
-            $admin_phone = $adm_row[$admin_phone_col];
+        if ($admin_phone_col !== "" && array_key_exists($admin_phone_col, $adm_row)) {
+            $admin_phone = (string)$adm_row[$admin_phone_col];
+            $_SESSION['admin_profile_phone'] = $admin_phone;
         }
-        if ($admin_email_col !== "" && isset($adm_row[$admin_email_col])) {
+        if ($admin_email_col !== "" && !empty($adm_row[$admin_email_col])) {
             $admin_email = $adm_row[$admin_email_col];
+            $_SESSION['admin_profile_email'] = $admin_email;
         }
     }
 }
@@ -117,6 +148,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $query_update_fallback = "UPDATE venue_owner SET status = '$status' WHERE owner_email = '$email'";
             if (mysqli_query($conn, $query_update_fallback)) { $success = true; }
         }
+    } elseif ($role === 'admin' && $admin_table !== "" && $admin_email_col !== "") {
+        $status_col = $admin_status_col !== "" ? $admin_status_col : "status";
+        $query_update = "UPDATE `$admin_table` SET `$status_col` = '$status' WHERE `$admin_email_col` = '$email'";
+        if (mysqli_query($conn, $query_update)) {
+            $success = true;
+        }
     }
     
     if ($success) {
@@ -134,6 +171,25 @@ $query_owner = "SELECT * FROM venue_owner";
 $result_owner = mysqli_query($conn, $query_owner);
 
 $users_list = [];
+
+if ($admin_table !== "") {
+    $result_admin = mysqli_query($conn, "SELECT * FROM `$admin_table`");
+    if ($result_admin && mysqli_num_rows($result_admin) > 0) {
+        while ($row = mysqli_fetch_assoc($result_admin)) {
+            $a_name = ($admin_name_col !== "" && isset($row[$admin_name_col])) ? $row[$admin_name_col] : (isset($row['admin_name']) ? $row['admin_name'] : 'Admin');
+            $a_email = ($admin_email_col !== "" && isset($row[$admin_email_col])) ? $row[$admin_email_col] : (isset($row['admin_email']) ? $row['admin_email'] : '');
+            $a_phone = ($admin_phone_col !== "" && isset($row[$admin_phone_col])) ? $row[$admin_phone_col] : (isset($row['admin_phonenum']) ? $row['admin_phonenum'] : '-');
+            $status = ($admin_status_col !== "" && isset($row[$admin_status_col])) ? $row[$admin_status_col] : (isset($row['status']) ? $row['status'] : 'Active');
+            $users_list[] = [
+                'name'   => $a_name,
+                'email'  => $a_email,
+                'phone'  => $a_phone,
+                'role'   => 'Admin',
+                'status' => $status
+            ];
+        }
+    }
+}
 
 if ($result_client && mysqli_num_rows($result_client) > 0) {
     while ($row = mysqli_fetch_assoc($result_client)) {
@@ -823,9 +879,10 @@ if ($result_owner && mysqli_num_rows($result_owner) > 0) {
             </div>
 
             <div id="view-list" style="display: block;">
-                <!-- Filter Buttons (All, Client, Owner) -->
+                <!-- Filter Buttons (All, Admin, Client, Owner) -->
                 <div class="filter-buttons">
                     <button type="button" class="filter-btn active-filter" onclick="filterTable('all', this)">All</button>
+                    <button type="button" class="filter-btn" onclick="filterTable('admin', this)">Admin</button>
                     <button type="button" class="filter-btn" onclick="filterTable('client', this)">Client</button>
                     <button type="button" class="filter-btn" onclick="filterTable('owner', this)">Owner</button>
                 </div>
@@ -946,7 +1003,7 @@ if ($result_owner && mysqli_num_rows($result_owner) > 0) {
             document.getElementById('modal-edit-admin-profile').style.display = 'flex';
         }
 
-        // JavaScript function for table filtering (All, Client, Owner)
+        // JavaScript function for table filtering (All, Admin, Client, Owner)
         function filterTable(roleType, btnElement) {
             const filterButtons = document.querySelectorAll('.filter-btn');
             filterButtons.forEach(btn => btn.classList.remove('active-filter'));
@@ -1025,14 +1082,16 @@ if ($result_owner && mysqli_num_rows($result_owner) > 0) {
 
         function renderUserChart() {
             const rows = document.querySelectorAll('#table-users tbody tr');
+            let adminCount = 0;
             let clientCount = 0;
             let ownerCount = 0;
 
             rows.forEach(row => {
                 if (row.cells.length >= 4) {
                     const role = row.cells[3].textContent.trim().toLowerCase();
-                    if (role === 'client') {
-                       
+                    if (role === 'admin') {
+                        adminCount++;
+                    } else if (role === 'client') {
                         clientCount++;
                     } else if (role === 'owner') {
                         ownerCount++;
@@ -1047,17 +1106,15 @@ if ($result_owner && mysqli_num_rows($result_owner) > 0) {
             userPieChart = new Chart(ctx, {
                 type: 'pie',
                 data: {
-                    labels: ['Client', 'Owner'],
+                    labels: ['Admin', 'Client', 'Owner'],
                     datasets: [{
                    
                         label: 'Total Users',
-                        data: [clientCount, ownerCount],
+                        data: [adminCount, clientCount, ownerCount],
                         backgroundColor: [
+                            '#ecc94b',
                             '#7a224f',
-              
-                            '#581637',
-                            '#ed64a6',
-                            '#ecc94b'
+                            '#581637'
                         ],
       
                         borderWidth: 1
@@ -1134,7 +1191,7 @@ if ($result_owner && mysqli_num_rows($result_owner) > 0) {
 
         window.addEventListener('DOMContentLoaded', () => {
             <?php if (!empty($msg_toast)): ?>
-                triggerToast('<?php echo $msg_toast; ?>');
+                triggerToast('<?php echo addslashes($msg_toast); ?>');
             <?php endif; ?>
         });
     </script>
